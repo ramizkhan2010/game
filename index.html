@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>3D Runner - Custom Character & Mobile</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <style>
+        body { margin: 0; overflow: hidden; background: #87CEEB; font-family: 'Arial', sans-serif; touch-action: none; }
+        #ui { position: absolute; top: 20px; width: 100%; text-align: center; color: white; pointer-events: none; z-index: 10; }
+        #score { font-size: 48px; font-weight: bold; text-shadow: 2px 2px 4px rgba(0,0,0,0.5); }
+        
+        /* Mobile Instructions Overlay */
+        #mobile-instructions {
+            position: absolute; bottom: 20px; width: 100%; text-align: center; color: rgba(255,255,255,0.8);
+            font-size: 14px; display: none; /* Hidden by default, shown via JS */
+        }
+        @media (max-width: 768px) { #mobile-instructions { display: block; } #desktop-instructions { display: none; } }
+    </style>
+</head>
+<body>
+    <div id="ui">
+        <div id="score">0000</div>
+        <p id="desktop-instructions">USE WASD TO MOVE & JUMP</p>
+        <p id="mobile-instructions">SWIPE LEFT/RIGHT/UP TO MOVE</p>
+    </div>
+
+    <script type="importmap">
+        { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        // --- SETUP ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB);
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio); // Critical for mobile clarity
+        document.body.appendChild(renderer.domElement);
+
+        // --- LIGHTING ---
+        const light = new THREE.DirectionalLight(0xffffff, 1);
+        light.position.set(5, 10, 7);
+        scene.add(light);
+        scene.add(new THREE.AmbientLight(0x404040));
+
+        // --- PLAYER (NOW A SPRITE) ---
+        let player;
+        const textureLoader = new THREE.TextureLoader();
+        
+        // Load your PNG here. Replace 'character.png' with your filename.
+       textureLoader.load(
+    'character.png', 
+    (texture) => {
+        const image = texture.image;
+        const aspectRatio = image.width / image.height;
+        
+        const spriteMaterial = new THREE.SpriteMaterial({ map: texture, transparent: true });
+        const characterSprite = new THREE.Sprite(spriteMaterial);
+        
+        // AUTO-SCALE LOGIC:
+        // We set the height to 2 units, and calculate the width based on the aspect ratio.
+        const characterHeight = 2;
+        const characterWidth = characterHeight * aspectRatio;
+        
+        characterSprite.scale.set(characterWidth, characterHeight, 1);
+        
+        scene.remove(player);
+        player = characterSprite;
+        player.position.y = characterHeight / 2; // Keeps feet on the ground
+        scene.add(player);
+    }
+);
+
+        // --- ROAD ---
+        const roadGeo = new THREE.PlaneGeometry(10, 100);
+        const roadMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
+        const road = new THREE.Mesh(roadGeo, roadMat);
+        road.rotation.x = -Math.PI / 2;
+        scene.add(road);
+
+        // --- GAME STATE ---
+        let lane = 0; // -1, 0, 1
+        let targetX = 0;
+        let jumping = false;
+        let score = 0;
+        let speed = 0.3;
+        let isGameOver = false;
+        const obstacles = [];
+
+        // --- CONTROL LOGIC (SHARED) ---
+        function moveLeft() { if (lane > -1) lane--; updateTarget(); }
+        function moveRight() { if (lane < 1) lane++; updateTarget(); }
+        function jump() {
+            if (!jumping && player) {
+                jumping = true;
+                let jumpVel = 0.25; // slightly higher jump for the taller sprite
+                let gravity = 0.01;
+                const jumpInterval = setInterval(() => {
+                    player.position.y += jumpVel;
+                    jumpVel -= gravity;
+                    if (player.position.y <= 1) { // Reset to original Y
+                        player.position.y = 1;
+                        jumping = false;
+                        clearInterval(jumpInterval);
+                    }
+                }, 20);
+            }
+        }
+        function updateTarget() { targetX = lane * 2.5; }
+
+        // --- KEYBOARD CONTROLS (DESKTOP) ---
+        window.addEventListener('keydown', (e) => {
+            if (isGameOver) return;
+            if (e.key.toLowerCase() === 'a') moveLeft();
+            if (e.key.toLowerCase() === 'd') moveRight();
+            if (e.key.toLowerCase() === 'w') jump();
+        });
+
+        // --- TOUCH CONTROLS (MOBILE SWIPE) ---
+        let touchStartX = 0;
+        let touchStartY = 0;
+        const minSwipeDistance = 30; // Min pixels to count as a swipe
+
+        window.addEventListener('touchstart', (e) => {
+            touchStartX = e.changedTouches[0].screenX;
+            touchStartY = e.changedTouches[0].screenY;
+        });
+
+        window.addEventListener('touchend', (e) => {
+            if (isGameOver) return;
+            const touchEndX = e.changedTouches[0].screenX;
+            const touchEndY = e.changedTouches[0].screenY;
+            
+            const dx = touchEndX - touchStartX;
+            const dy = touchEndY - touchStartY;
+
+            // Check if horizontal swipe or vertical swipe was dominant
+            if (Math.abs(dx) > Math.abs(dy)) {
+                // Horizontal Swipe
+                if (dx > minSwipeDistance) moveRight();
+                else if (dx < -minSwipeDistance) moveLeft();
+            } else {
+                // Vertical Swipe
+                if (dy < -minSwipeDistance) jump(); // Swipe Up to Jump
+            }
+        });
+
+        // --- OBSTACLES ---
+        function spawnObstacle() {
+            if (isGameOver) return;
+            const geo = new THREE.BoxGeometry(1.5, 1, 1.5);
+            const mat = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+            const obs = new THREE.Mesh(geo, mat);
+            obs.position.set([-2.5, 0, 2.5][Math.floor(Math.random() * 3)], 0.5, -50);
+            scene.add(obs);
+            obstacles.push(obs);
+        }
+
+        setInterval(spawnObstacle, 1500);
+
+        camera.position.set(0, 5, 10);
+        camera.lookAt(0, 0, -5);
+
+        // --- MAIN LOOP ---
+        function animate() {
+            requestAnimationFrame(animate);
+            if (isGameOver || !player) return; // Wait for player texture to load
+
+            // Smooth Lane Movement
+            player.position.x += (targetX - player.position.x) * 0.15; // increased snapping speed
+
+            // Move Obstacles
+            obstacles.forEach((obs, index) => {
+                obs.position.z += speed;
+
+                // Collision Detection (Sprite vs Box)
+                const dist = player.position.distanceTo(obs.position);
+                if (dist < 1.2) { // adjusted for sprite size
+                    isGameOver = true;
+                    alert("GAME OVER! Score: " + Math.floor(score));
+                    location.reload();
+                }
+
+                // Cleanup
+                if (obs.position.z > 10) {
+                    scene.remove(obs);
+                    obstacles.splice(index, 1);
+                }
+            });
+
+            score += 0.1;
+            document.getElementById('score').innerText = Math.floor(score).toString().padStart(4, '0');
+            speed += 0.00005; // Slightly slower acceleration for better mobile playability
+
+            renderer.render(scene, camera);
+        }
+
+        animate();
+
+        // Handle Resize (Essential for orientation changes)
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
